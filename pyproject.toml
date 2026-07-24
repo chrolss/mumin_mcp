@@ -1,0 +1,28 @@
+[project]
+name = "mumin_mcp"
+version = "0.1.0"
+description = "MCP server for exposing PostgreSQL database via FastMCP"
+requires-python = ">=3.12"
+dependencies = [
+    "fastmcp>=0.2.0",
+    "sqlalchemy>=2.0",
+    "python-dotenv>=1.0",
+    "psycopg2-binary"
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/mumin_mcp"]
+
+[tool.hatch.build.targets.editable]
+packages = ["src/mumin_mcp"]

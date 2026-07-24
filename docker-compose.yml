@@ -1,0 +1,15 @@
+services:
+  mumin-mcp:
+    container_name: mumin-mcp
+    build: .
+    ports:
+      - "8765:8765"
+    volumes:
+      - .env:/app/.env:ro
+    restart: unless-stopped
+
+
+networks:
+  mcp:
+    external: true
+    name: muminlit_mcp
