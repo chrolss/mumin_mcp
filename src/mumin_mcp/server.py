@@ -17,12 +17,17 @@ def _filter_clause(
     values: Optional[List[str]],
     param_prefix: str,
 ) -> tuple[str, dict[str, Any]]:
-    """Build IN (...) when values are provided, otherwise IS NOT NULL."""
+    """Build IN (...) when values are provided, otherwise a tautology (no filter).
+
+    An absent filter must not constrain the query: returning
+    "column IS NOT NULL" would silently drop rows where the column is NULL
+    (e.g. every income category has payment_method = NULL).
+    """
     if values:
         placeholders = ", ".join(f":{param_prefix}_{i}" for i in range(len(values)))
         params = {f"{param_prefix}_{i}": value for i, value in enumerate(values)}
         return f"{column} IN ({placeholders})", params
-    return f"{column} IS NOT NULL", {}
+    return "TRUE", {}
 
 
 global mcp
@@ -75,7 +80,9 @@ def get_finance_categories() -> List[dict[str, Any]] | List[str]:
     category_query = """
     SELECT 
         DISTINCT parent_category, 
-        category 
+        category,
+        type,
+        payment_method
     FROM 
         home_finance 
     ORDER by parent_category;
@@ -94,6 +101,7 @@ def get_finance_categories() -> List[dict[str, Any]] | List[str]:
 def get_finance_posts(
     category: Optional[List[str]] = None,
     parent_category: Optional[List[str]] = None,
+    payment_method: Optional[List[str]] = None,
     year_month: Optional[List[str]] = None,
 ) -> List[dict[str, Any]] | List[str]:
     """Get the finance posts from the database.
@@ -101,6 +109,7 @@ def get_finance_posts(
     Args:
         category: A list of categories to filter by.
         parent_category: A list of parent categories to filter by.
+        payment_method: Either "card", "transfer" or blank for both
         year_month: A list of year months to filter by. Format: YYYY-MM
 
     Returns:
@@ -115,6 +124,7 @@ def get_finance_posts(
         ("c.name", category, "cat"),
         ("p.name", parent_category, "pcat"),
         ("b.year_month", year_month, "ym"),
+        ("c.payment_method", payment_method, "pm"),
     ]:
         clause, clause_params = _filter_clause(column, values, prefix)
         conditions.append(clause)

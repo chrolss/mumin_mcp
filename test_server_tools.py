@@ -1,99 +1,178 @@
 #!/usr/bin/env python3
-"""Test MCP server tools via StreamableHttpTransport."""
+"""
+Test client for the mumin-mcp FastMCP server.
 
+Usage:
+    python test_mumin_mcp.py                          # default URL
+    python test_mumin_mcp.py http://192.168.1.50:8000/mcp
+    python test_mumin_mcp.py --skip-update            # skip the mutating tool
+"""
+
+import argparse
 import asyncio
+import json
 import sys
+from typing import Any
 
-import mcp
 from fastmcp import Client
-from fastmcp.client.transports import StreamableHttpTransport
 
 
-SERVER_URL = "http://192.168.2.115:8765/mcp"
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+def pretty(obj: Any) -> str:
+    """Pretty-print anything that might come back from a tool."""
+    try:
+        return json.dumps(obj, indent=2, default=str, ensure_ascii=False)
+    except Exception:
+        return repr(obj)
 
 
-async def list_tools(session: Client) -> None:
-    print(f"\n{'='*60}")
-    print(f"  Listing tools...")
-    print(f"{'='*60}")
-    result = await session.list_tools()
-    tools = result.tools
-    print(f"  Found {tools} tools:\n")
-    for tool in tools:
-        print(f"  - {tool.name}: {tool.description}")
+async def call_and_report(client: Client, name: str, arguments: dict | None = None) -> Any:
+    """Call a tool, print a clear pass/fail report, and return the result data."""
+    print(f"\n{'─'*60}")
+    print(f"▶  {name}({arguments or {}})")
+    print(f"{'─'*60}")
+    try:
+        result = await client.call_tool(name, arguments or {})
+        # FastMCP Client returns a CallToolResult; .data is the deserialized payload
+        data = result.data if hasattr(result, "data") else result
+        print("✅  SUCCESS")
+        print(pretty(data))
+        return data
+    except Exception as exc:
+        print(f"❌  FAILED: {type(exc).__name__}: {exc}")
+        return None
 
 
-async def test_db_health_check(session: Client) -> None:
-    print(f"\n{'='*60}")
-    print(f"  Testing: db_health_check")
-    print(f"{'='*60}")
-    result = await session.call_tool("db_health_check", arguments={})
-    print(f"  Result: {result.content}")
+# ---------------------------------------------------------------------------
+# Test suite
+# ---------------------------------------------------------------------------
+
+async def run_tests(server_url: str, skip_update: bool = False) -> None:
+    print(f"Connecting to MCP server at: {server_url}")
+    print("=" * 60)
+
+    async with Client(server_url) as client:
+        # 1. Discovery
+        print("\n📋  Listing available tools …")
+        tools = await client.list_tools()
+        tool_names = [t.name for t in tools]
+        print(f"Found {len(tools)} tool(s): {tool_names}")
+
+        expected = {
+            "db_health_check",
+            "create_db_session",
+            "get_finance_categories",
+            "get_finance_posts",
+            "update_finance_post",
+        }
+        missing = expected - set(tool_names)
+        if missing:
+            print(f"⚠️  Missing expected tools: {missing}")
+        else:
+            print("✅  All expected tools are present")
+
+        # 2. db_health_check
+        await call_and_report(client, "db_health_check")
+
+        # 3. create_db_session  (default + explicit name)
+        await call_and_report(client, "create_db_session")
+        await call_and_report(client, "create_db_session", {"db_name": "analytics"})
+        await call_and_report(client, "create_db_session", {"db_name": "lovable"})
+
+        # 4. get_finance_categories
+        cats = await call_and_report(client, "get_finance_categories")
+
+        # 5. get_finance_posts – several filter combinations
+        await call_and_report(client, "get_finance_posts")  # no filters
+        await call_and_report(
+            client,
+            "get_finance_posts",
+            {"year_month": ["2024-01", "2024-02"]},
+        )
+        await call_and_report(
+            client,
+            "get_finance_posts",
+            {
+                "parent_category": ["Food", "Housing"],  # adjust to real values if needed
+                "payment_method": ["card"],
+            },
+        )
+        # If we got real categories earlier, use one of them
+        if isinstance(cats, list) and cats and isinstance(cats[0], dict):
+            sample_cat = cats[0].get("category")
+            sample_parent = cats[0].get("parent_category")
+            if sample_cat:
+                await call_and_report(
+                    client,
+                    "get_finance_posts",
+                    {"category": [sample_cat]},
+                )
+            if sample_parent:
+                await call_and_report(
+                    client,
+                    "get_finance_posts",
+                    {"parent_category": [sample_parent]},
+                )
+
+        # 6. update_finance_post (mutating – optional)
+        if skip_update:
+            print("\n⏭️  Skipping update_finance_post (--skip-update)")
+        else:
+            print(
+                "\n⚠️  update_finance_post will CHANGE data in the database.\n"
+                "    Using a safe test value. Pass --skip-update to avoid this."
+            )
+            # Pick a realistic year_month / category from earlier results if possible
+            year_month = "2024-01"
+            category = "Groceries"  # change to a real category that exists
+            if isinstance(cats, list) and cats and isinstance(cats[0], dict):
+                category = cats[0].get("category") or category
+
+            await call_and_report(
+                client,
+                "update_finance_post",
+                {
+                    "year_month": year_month,
+                    "category": category,
+                    "amount": 1234,  # deliberate test value
+                },
+            )
+
+        print("\n" + "=" * 60)
+        print("All tests finished.")
 
 
-async def test_create_db_session(session: Client) -> None:
-    print(f"\n{'='*60}")
-    print(f"  Testing: create_db_session")
-    print(f"{'='*60}")
-    result = await session.call_tool("create_db_session", arguments={})
-    print(f"  Result: {result.content}")
+# ---------------------------------------------------------------------------
+# CLI
+# ---------------------------------------------------------------------------
 
-async def test_get_finance_posts(session: Client) -> None:
-    print(f"\n{'='*60}")
-    print(f"  Testing: get_finance_posts")
-    print(f"{'='*60}")
-    result = await session.call_tool("get_finance_posts", arguments={"year_month": ["2026-09"], "category": ["C lön"]}) 
-    print(f"  Result: {result.content}")  
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Test the mumin-mcp FastMCP server")
+    parser.add_argument(
+        "url",
+        nargs="?",
+        default="http://192.168.2.115:8765/mcp",
+        help="MCP server URL (default: http://127.0.0.1:8000/mcp)",
+    )
+    parser.add_argument(
+        "--skip-update",
+        action="store_true",
+        help="Do not call the mutating update_finance_post tool",
+    )
+    args = parser.parse_args()
 
-async def test_update_finance_post(session: Client) -> None:
-    print(f"\n{'='*60}")
-    print(f"  Testing: update_finance_post")
-    print(f"{'='*60}")
-    result = await session.call_tool("update_finance_post", arguments={"year_month": '2026-09', "category": "C lön", "amount": 666})
-    print(f" Result: {result.content}")
-
-async def test_execute_sql(session: Client) -> None:
-    print(f"\n{'='*60}")
-    print(f"  Testing: execute_sql")
-    print(f"{'='*60}")
-
-    # Test without params
-    result = await session.call_tool("execute_sql", arguments={"sql": "SELECT 1 AS test"})
-    print(f"  Test 1 (SELECT 1): {result.content}")
-
-    # Test with params
-    result = await session.call_tool("execute_sql", arguments={"sql": "SELECT 42 AS answer", "params": []})
-    print(f"  Test 2 (with params=[]): {result.content}")
-
-    # Test error handling
-    result = await session.call_tool("execute_sql", arguments={"sql": "SELECT nonexistent_table"})
-    print(f"  Test 3 (bad query): {result.content}")
-
-
-async def main() -> None:
-    print(f"Connecting to MCP server at {SERVER_URL}...")
-
-    transport = StreamableHttpTransport(url=SERVER_URL)
-
-    async with transport.connect_session() as session:
-        # Initialize
-        await session.initialize()
-        print(f"  Session initialized. ")
-
-        # List tools
-        await list_tools(session)
-
-        # Update lovable post
-        await test_update_finance_post(session)
-
-        # Test each tool
-        await test_db_health_check(session)
-        await test_create_db_session(session)
-        await test_execute_sql(session)
-        await test_get_finance_posts(session)
-
-    print(f"\n✅ All tests completed!")
+    try:
+        asyncio.run(run_tests(args.url, skip_update=args.skip_update))
+    except KeyboardInterrupt:
+        print("\nInterrupted.")
+        sys.exit(1)
+    except Exception as exc:
+        print(f"\nFatal error: {exc}", file=sys.stderr)
+        sys.exit(1)
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    main()
