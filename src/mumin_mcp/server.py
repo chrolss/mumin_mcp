@@ -113,7 +113,9 @@ def get_finance_posts(
         year_month: A list of year months to filter by. Format: YYYY-MM
 
     Returns:
-        List of finance posts and all their attributes.
+        List of finance posts and all their attributes, including the budget
+        amount (as "amount"), the actual amount and whether an actual has
+        been entered ("actual_set").
     """
     engine, SessionLocal = make_engine("lovable")
     session = SessionLocal()
@@ -139,7 +141,9 @@ def get_finance_posts(
         p.name AS parent_category,
         c.type,
         c.payment_method,
-        b.budget_amount AS amount
+        b.budget_amount AS amount,
+        b.actual_amount,
+        b.actual_set
     FROM budget_entries AS b
     inner join categories AS c
     on b.category_id = c.id
